@@ -53,3 +53,26 @@ The output directory contains:
 
 The dataset and generated cache can be large. Context features use float16; for the full 10-fold run, keep `--output-dir` on a drive with several gigabytes free.
 
+
+## Final experiment pipeline (used for the reported results)
+
+The commands above run the original single-process prototype (`run_experiment.py`). The final runs use `src/`:
+
+```bash
+bash scripts/download_data.sh                                   # 306 EDF files, SHA-256 verified
+python src/prepare.py                                           # outputs/prep (labels cross-checked against a second parser)
+python -m pytest tests                                          # Viterbi/posterior vs brute force, gaps, splits, ...
+sbatch --array=0-9 scripts/fold.sbatch --protocol main --seeds 3
+sbatch --array=0-9 --time=04:00:00 scripts/fold.sbatch --protocol disjoint --seeds 1 --lengths 1 11
+sbatch --dependency=afterok:<JOB> scripts/evaluate.sbatch main  # (and: disjoint)  -> results/<protocol>
+```
+
+Differences from the prototype: per-fold validation subjects (7) with early stopping on macro-F1; a single-epoch (L=1) control and a softmax-input control for the learned models;
+a random-Transformer ablation with a trained linear read-out; 3 seeds per head (main); GPU-resident data; one fold per SLURM task; Holm correction and subject-level bootstrap intervals;
+symmetric transition distance; per-subject macro-F1 over the stages present in that subject. `disjoint` trains the CNN and the sequence heads on different subjects, because
+in `main` the heads see in-sample CNN features. The HMM in the proposal is `hmm`; `hmm_strong` (decoder, prior exponent and emission scale chosen on validation subjects) was added
+after inspecting results of the disjoint run on the test subjects and its grid was widened once afterwards; it is a robustness check.
+
+After `evaluate.sbatch main`, run `sbatch scripts/supplement.sbatch` for per-subject per-class F1, stratified/age tests (exploratory) and the all-method confusion/hypnogram figures.
+
+Results guide with every table, figure, caption and caveat: [results/README.md](results/README.md). Regenerate with `python src/poster_assets.py`; `python src/audit.py` re-checks the results from the raw fold files (needs `outputs/`).
